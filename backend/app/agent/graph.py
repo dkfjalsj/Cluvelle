@@ -1,11 +1,19 @@
+import logging
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from app.agent.execution import TOOL_FUNCTIONS, describe_error, handle_tool_call
+from app.agent.execution import (
+    TOOL_FUNCTIONS,
+    describe_error,
+    handle_tool_call,
+    investigation_id_from,
+    log_failure,
+)
 from app.agent.report_nodes import (
     REPORT_NODE,
     REPORT_VALIDATOR_NODE,
@@ -17,6 +25,11 @@ from app.agent.report_nodes import (
 from app.agent.state import InvestigationState
 from app.agent.tool_specs import ADAPTIVE_TOOL_INPUT_MODELS, get_llm_tools
 from app.schemas.case import CaseFile
+
+# 모듈 로거
+logger = logging.getLogger(__name__)
+# LLM 호출 실패 로그 제목
+LLM_FAILURE_LOG_TITLE = "LLM 호출 실패"
 
 # 테스트에서 도구 함수를 바꿔 끼울 수 있도록 같은 표를 이 모듈 이름으로도 노출
 __all__ = ["TOOL_FUNCTIONS", "build_investigation_graph"]
@@ -49,11 +62,22 @@ def build_investigation_graph(
 
     # 수사관 노드
     # 현재 메시지를 LLM에 보내 다음 행동(도구 호출 또는 수사 종료)을 받아 상태에 반영하는 함수
-    def investigator(state: InvestigationState) -> dict[str, Any]:
+    def investigator(
+        state: InvestigationState, config: RunnableConfig
+    ) -> dict[str, Any]:
         # LLM 호출 (실패하면 실패 상태로 종료)
         try:
             response = llm_with_tools.invoke(state["messages"])
         except Exception as error:  # noqa: BLE001
+            # 서버 로그에 상세 1줄 (키 가림)
+            log_failure(
+                logger,
+                LLM_FAILURE_LOG_TITLE,
+                investigation_id_from(config),
+                case.case_id,
+                INVESTIGATOR_NODE,
+                error,
+            )
             # LLM 오류는 종류와 무관하게 실패 처리
             return {
                 "status": "failed",
