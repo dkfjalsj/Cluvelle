@@ -16,8 +16,8 @@
 | 구분 | 링크 |
 |---|---|
 | 웹 서비스 (Vercel) | https://cluvelle.vercel.app |
-| API 상태 확인 (Render) | https://cluvelle-api.onrender.com/api/health |
-| 사건 목록 API | https://cluvelle-api.onrender.com/api/cases |
+| API 상태 확인 (Render) | https://cluvelle-api-us.onrender.com/api/health |
+| 사건 목록 API | https://cluvelle-api-us.onrender.com/api/cases |
 
 > 무료 서버라 처음 접속하면 서버가 깨어나는 데 1분 가까이 걸릴 수 있습니다. 화면에 "서버를 깨우는 중" 안내가 나오면 잠시 기다려 주세요.
 > 공개 배포 비용을 막기 위해 수사 시작은 **IP당 하루 5회, 전체 하루 30회, 동시 1건**으로 제한합니다.
