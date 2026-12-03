@@ -1,8 +1,10 @@
+import logging
 import re
 from collections.abc import Callable
 from typing import Any
 
 from langchain_core.messages import ToolCall, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, ValidationError
 
 from app.agent.state import CollectedEvidence, HistoryEntry
@@ -49,6 +51,10 @@ SECRET_PATTERNS = (
     re.compile(r"AQ\.[0-9A-Za-z_\-]{20,}"),
     re.compile(r"(key=)[^&\s]+", re.IGNORECASE),
 )
+# 실패 로그에 남길 예외 메시지 최대 길이
+MAX_LOG_MESSAGE_LENGTH = 500
+# 수사 ID가 없을 때 로그에 남길 값
+MISSING_LOG_VALUE = "-"
 
 
 # 도구 호출 하나 처리
@@ -358,16 +364,55 @@ def tool_message(content: str, tool_call: ToolCall) -> ToolMessage:
     )
 
 
-# LLM 오류 설명
-# 예외 종류와 메시지를 기록하되 API 키로 보이는 값은 가리는 함수
-def describe_error(error: Exception) -> str:
-    # 예외 메시지
-    message = str(error)
-    # 키 패턴을 가림
+# 키 가림
+# 문장에서 API 키로 보이는 값을 "***"로 가린 문장을 반환하는 함수
+def mask_secrets(message: str) -> str:
+    # 키 패턴마다 가림 (key= 같은 앞부분은 남김)
     for pattern in SECRET_PATTERNS:
         message = pattern.sub(
             lambda match: (match.group(1) if match.groups() else "") + "***",
             message,
         )
-    # 예외 종류와 함께 반환
-    return f"{type(error).__name__}: {message}"
+    # 가린 문장 반환
+    return message
+
+
+# LLM 오류 설명
+# 예외 종류와 메시지를 기록하되 API 키로 보이는 값은 가리는 함수
+def describe_error(error: Exception) -> str:
+    # 예외 종류와 가린 메시지 반환
+    return f"{type(error).__name__}: {mask_secrets(str(error))}"
+
+
+# 실행 설정의 수사 ID
+# LangGraph 실행 설정에서 수사 ID를 꺼내고 없으면 None을 반환하는 함수
+def investigation_id_from(config: RunnableConfig | None) -> str | None:
+    # configurable 안의 investigation_id
+    configurable = (config or {}).get("configurable") or {}
+    value = configurable.get("investigation_id")
+    # 문자열일 때만 반환
+    return value if isinstance(value, str) else None
+
+
+# 실패 로그 남기기
+# 수사 ID·사건 ID·노드 이름·예외 종류·가린 예외 메시지(500자 제한)를 WARNING 1줄로 남기는 함수
+def log_failure(
+    logger: logging.Logger,
+    title: str,
+    investigation_id: str | None,
+    case_id: str,
+    node: str,
+    error: BaseException,
+) -> None:
+    # 키를 먼저 가린 뒤 길이 제한 (자른 뒤 가리면 키 일부가 남을 수 있음)
+    message = mask_secrets(str(error))[:MAX_LOG_MESSAGE_LENGTH]
+    # WARNING 1줄
+    logger.warning(
+        "%s: investigation_id=%s case_id=%s node=%s error_type=%s message=%s",
+        title,
+        investigation_id or MISSING_LOG_VALUE,
+        case_id,
+        node,
+        type(error).__name__,
+        message,
+    )

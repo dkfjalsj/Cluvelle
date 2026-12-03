@@ -3,6 +3,7 @@
 서버 프로세스 하나(worker 1개)의 메모리에 실행을 보관한다. 서버가 재시작되면 실행 정보는 사라진다.
 """
 
+import logging
 import threading
 import uuid
 from collections.abc import Callable
@@ -11,10 +12,16 @@ from datetime import datetime, timedelta
 
 from langchain_core.language_models import BaseChatModel
 
+from app.agent.execution import MISSING_LOG_VALUE, log_failure
 from app.agent.runner import InvestigationStreamError, run_investigation_stream
 from app.agent.state import InvestigationState
 from app.schemas.api import ErrorData, InvestigationEvent, RunStatus
 from app.services.rate_limit import now_kst
+
+# 모듈 로거
+logger = logging.getLogger(__name__)
+# 실행 실패 로그 제목
+RUN_FAILURE_LOG_TITLE = "수사 실행 실패"
 
 # 종료 후 보관 기간
 DEFAULT_RETENTION = timedelta(hours=1)
@@ -174,12 +181,31 @@ class InvestigationRunStore:
                 on_event=lambda event: self._append_event(run, event),
                 on_state=lambda state: setattr(run, "state", state),
                 use_full_budget=self.use_full_budget,
+                investigation_id=run.investigation_id,
             )
         except InvestigationStreamError as error:
+            # 서버 로그에 원래 예외 상세 1줄 (키 가림, 노드는 알 수 없음)
+            log_failure(
+                logger,
+                RUN_FAILURE_LOG_TITLE,
+                run.investigation_id,
+                run.case_id,
+                MISSING_LOG_VALUE,
+                error.__cause__ or error,
+            )
             # 그래프 예외: 마지막 상태와 사용자용 문장 보관
             run.state = error.last_state
             self._finish(run, "failed", error.message)
         except Exception as error:  # noqa: BLE001
+            # 서버 로그에 예외 상세 1줄 (키 가림, 노드는 알 수 없음)
+            log_failure(
+                logger,
+                RUN_FAILURE_LOG_TITLE,
+                run.investigation_id,
+                run.case_id,
+                MISSING_LOG_VALUE,
+                error,
+            )
             # 그래프 밖 예외: 오류 이벤트를 직접 추가해 스트림을 닫게 함
             message = f"수사 실행 중 오류가 발생했습니다. ({type(error).__name__})"
             self._append_event(

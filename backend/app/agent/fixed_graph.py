@@ -4,6 +4,7 @@
 적응형과 같은 LLM·초기 브리핑·도구·실행 규칙·보고서 검증을 쓰고, 조사 순서를 정하는 방식만 다르다.
 """
 
+import logging
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -14,10 +15,16 @@ from langchain_core.messages import (
     SystemMessage,
     ToolCall,
 )
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from app.agent.execution import describe_error, handle_tool_call
+from app.agent.execution import (
+    describe_error,
+    handle_tool_call,
+    investigation_id_from,
+    log_failure,
+)
 from app.agent.prompts import (
     PLANNER_SYSTEM_PROMPT,
     build_case_brief,
@@ -35,6 +42,11 @@ from app.agent.report_nodes import (
 from app.agent.state import InvestigationState
 from app.schemas.case import CaseFile, PublicCase
 from app.schemas.plan import InvestigationPlan, PlannedStep
+
+# 모듈 로거
+logger = logging.getLogger(__name__)
+# LLM 호출 실패 로그 제목
+LLM_FAILURE_LOG_TITLE = "LLM 호출 실패"
 
 # 노드 이름
 PLANNER_NODE = "planner"
@@ -59,7 +71,7 @@ def build_fixed_graph(llm: BaseChatModel, case: CaseFile) -> CompiledStateGraph:
 
     # 계획 수립 노드
     # 초기 정보만으로 조사 계획을 한 번에 받아 상태에 저장하는 함수
-    def planner(state: InvestigationState) -> dict[str, Any]:
+    def planner(state: InvestigationState, config: RunnableConfig) -> dict[str, Any]:
         # 계획 요청 메시지 (시스템 프롬프트 + 브리핑 + 요청)
         prompt_messages: list[BaseMessage] = [
             SystemMessage(content=PLANNER_SYSTEM_PROMPT),
@@ -73,6 +85,15 @@ def build_fixed_graph(llm: BaseChatModel, case: CaseFile) -> CompiledStateGraph:
             try:
                 output = planner_llm.invoke(prompt_messages)
             except Exception as error:  # noqa: BLE001
+                # 서버 로그에 상세 1줄 (키 가림)
+                log_failure(
+                    logger,
+                    LLM_FAILURE_LOG_TITLE,
+                    investigation_id_from(config),
+                    case.case_id,
+                    PLANNER_NODE,
+                    error,
+                )
                 # 계획 단계 LLM 오류는 실패 처리
                 return {
                     "status": "failed",

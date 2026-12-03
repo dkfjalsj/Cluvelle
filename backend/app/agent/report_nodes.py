@@ -1,15 +1,22 @@
+import logging
 from collections.abc import Callable
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END
 
-from app.agent.execution import describe_error
+from app.agent.execution import describe_error, investigation_id_from, log_failure
 from app.agent.prompts import build_report_feedback, build_report_request
 from app.agent.state import CollectedEvidence, InvestigationState, ReportError
 from app.schemas.case import CaseFile
 from app.schemas.report import FinalReport
+
+# 모듈 로거
+logger = logging.getLogger(__name__)
+# LLM 호출 실패 로그 제목
+LLM_FAILURE_LOG_TITLE = "LLM 호출 실패"
 
 # 노드 이름
 REPORT_NODE = "report"
@@ -20,6 +27,8 @@ MAX_REPORT_FAILURES = 2
 
 # 노드 함수 형식 (상태 → 변경분)
 NodeFunction = Callable[[InvestigationState], dict[str, Any]]
+# 실행 설정도 받는 노드 함수 형식 (상태, 실행 설정 → 변경분)
+ConfigNodeFunction = Callable[[InvestigationState, RunnableConfig], dict[str, Any]]
 
 
 # 강제 판단 보류 보고서 생성
@@ -42,7 +51,7 @@ FORCED_WITHHOLD_REPORT = build_forced_withhold_report()
 
 # 보고서 노드 생성
 # LLM과 사건을 받아 최종 보고서를 구조화 출력으로 받아 검증 대기 보고서로 저장하는 노드를 만드는 함수
-def make_report_node(llm: BaseChatModel, case: CaseFile) -> NodeFunction:
+def make_report_node(llm: BaseChatModel, case: CaseFile) -> ConfigNodeFunction:
     # 최종 보고서 구조화 출력 LLM (원문·파싱 오류도 함께 받음)
     report_llm = llm.with_structured_output(FinalReport, include_raw=True)
     # 용의자 ID 목록
@@ -50,7 +59,7 @@ def make_report_node(llm: BaseChatModel, case: CaseFile) -> NodeFunction:
 
     # 보고서 노드
     # 확보 증거 안에서 최종 보고서를 받아 pending_report에 저장하는 함수
-    def report(state: InvestigationState) -> dict[str, Any]:
+    def report(state: InvestigationState, config: RunnableConfig) -> dict[str, Any]:
         # 이번 시도 번호 (이전 실패 시도 수 + 1)
         attempt = failed_attempts(state["report_errors"]) + 1
         # 이번에 추가할 요청 메시지 (첫 시도는 보고서 요청, 재시도는 피드백)
@@ -72,6 +81,15 @@ def make_report_node(llm: BaseChatModel, case: CaseFile) -> NodeFunction:
         try:
             output = report_llm.invoke([*state["messages"], *new_messages])
         except Exception as error:  # noqa: BLE001
+            # 서버 로그에 상세 1줄 (키 가림)
+            log_failure(
+                logger,
+                LLM_FAILURE_LOG_TITLE,
+                investigation_id_from(config),
+                case.case_id,
+                REPORT_NODE,
+                error,
+            )
             # 보고서 단계 오류는 실패 처리 (수사 종료 사유는 유지)
             return {
                 "messages": new_messages,

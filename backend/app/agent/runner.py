@@ -75,6 +75,7 @@ def run_investigation(
 # 적응형 스트리밍 실행
 # 적응형 수사를 같은 초기 상태로 스트리밍 실행하며 이벤트·상태를 콜백으로 넘기고 최종 상태를 반환하는 함수
 # 그래프 실행 중 예외가 나면 error 이벤트를 보낸 뒤 InvestigationStreamError를 던진다
+# investigation_id는 실행 설정으로 노드에 넘겨 실패 로그에만 쓴다
 def run_investigation_stream(
     case_id: str,
     llm: BaseChatModel,
@@ -82,6 +83,7 @@ def run_investigation_stream(
     repository: CaseRepository | None = None,
     on_state: StateCallback | None = None,
     use_full_budget: bool = False,
+    investigation_id: str | None = None,
 ) -> InvestigationState:
     # 저장소가 없으면 기본 경로 저장소 사용
     repository = repository or CaseRepository()
@@ -101,7 +103,11 @@ def run_investigation_stream(
     try:
         for mode, chunk in graph.stream(
             initial_state,
-            config={"recursion_limit": _recursion_limit(case, use_full_budget)},
+            config={
+                "recursion_limit": _recursion_limit(case, use_full_budget),
+                # 노드 실패 로그에 남길 수사 ID
+                "configurable": {"investigation_id": investigation_id},
+            },
             stream_mode=["updates", "values"],
         ):
             if mode == "values":

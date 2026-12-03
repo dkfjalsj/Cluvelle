@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,6 +9,25 @@ from app.api.cases import router as cases_router
 from app.api.health import router as health_router
 from app.api.investigations import router as investigations_router
 from app.config import get_settings
+
+# 앱 로그 형식
+APP_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
+# 앱 로거 설정
+# uvicorn이 설정하지 않는 app 로거에 처리기가 없을 때만 stderr 처리기를 붙이는 함수
+def configure_app_logging() -> None:
+    # app 아래 모든 모듈 로거의 부모
+    app_logger = logging.getLogger("app")
+    # 이미 처리기가 있으면 그대로 둠 (중복 출력 방지)
+    if app_logger.handlers:
+        return
+    # stderr로 시각·수준·로거 이름과 함께 출력
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter(APP_LOG_FORMAT))
+    app_logger.addHandler(handler)
+    # INFO 이상 기록 (상위 로거 전달은 유지해 테스트에서도 받을 수 있게 함)
+    app_logger.setLevel(logging.INFO)
 
 
 # 요청 검증 오류 응답
@@ -30,6 +51,8 @@ async def handle_validation_error(
 # 앱 생성
 # 설정을 읽어 CORS·라우터·검증 오류 응답을 등록한 FastAPI 앱을 만드는 함수
 def create_app() -> FastAPI:
+    # app 로거 설정 (uvicorn 로그와 함께 보이게)
+    configure_app_logging()
     # 환경변수 설정 로드
     settings = get_settings()
     # FastAPI 앱 생성
