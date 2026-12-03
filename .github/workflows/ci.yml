@@ -87,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     # 배포된 백엔드 공개 주소 (비밀 아님, 이곳에서만 정의)
     env:
-      BACKEND_URL: https://cluvelle-api.onrender.com
+      BACKEND_URL: https://cluvelle-api-us.onrender.com
     steps:
       # Secrets 확인: 비어 있는 Secret의 이름만 출력하고 실패 (값은 출력하지 않음)
       - name: Check deploy secrets
